@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart waste bin</title>
+<style>
+:root{--bg:#eef3ef;--ink:#14261d;--wet:#157347;--dry:#1b5fb4;--line:#b9c8be}
+body{margin:0 auto;max-width:420px;padding:16px;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif}
+h1{font-size:1.4rem;margin:0 0 12px}
+video{width:100%;aspect-ratio:1;object-fit:cover;background:#000;border-radius:12px}
+#result{font-size:3rem;font-weight:800;text-align:center;padding:12px;border-radius:12px;margin:12px 0;border:2px solid var(--line)}
+#result.wet{background:var(--wet);color:#fff}
+#result.dry{background:var(--dry);color:#fff}
+input,button{width:100%;box-sizing:border-box;font:inherit;padding:12px;margin-top:8px;border-radius:8px;border:1px solid var(--line)}
+button{background:var(--ink);color:#fff}
+#status{min-height:1.5em}
+</style>
+</head>
+<body>
+<h1>Smart waste bin</h1>
+<video id="cam" autoplay playsinline muted></video>
+<div id="result">Waiting</div>
+<input id="url" placeholder="Paste your Teachable Machine link">
+<button id="start">Start camera</button>
+<button id="connect">Connect to bin</button>
+<p id="status"></p>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.7.4/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8.5/dist/teachablemachine-image.min.js"></script>
+<script>
+const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const COMMAND = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const $ = id => document.getElementById(id);
+const say = text => $("status").textContent = text;
+let model, bin, last = "", count = 0, ready = true;
+
+try { $("url").value = localStorage.getItem("model") || ""; } catch (e) {}
+
+$("start").onclick = async () => {
+  try {
+    let url = $("url").value.trim();
+    if (!url) return say("Paste your model link first.");
+    if (!url.endsWith("/")) url += "/";
+    $("start").disabled = true;
+    say("Loading model...");
+    model = await tmImage.load(url + "model.json", url + "metadata.json");
+    try { localStorage.setItem("model", url); } catch (e) {}
+    $("cam").srcObject = await navigator.mediaDevices.getUserMedia(
+      { video: { facingMode: "environment" } });
+    await $("cam").play();
+    say("Camera running.");
+    detect();
+  } catch (e) {
+    $("start").disabled = false;
+    say("Could not start: " + e.message);
+  }
+};
+
+$("connect").onclick = async () => {
+  try {
+    const device = await navigator.bluetooth.requestDevice(
+      { filters: [{ services: [SERVICE] }] });
+    device.addEventListener("gattserverdisconnected", () => {
+      bin = null; say("Bin disconnected. Tap Connect again.");
+    });
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE);
+    bin = await service.getCharacteristic(COMMAND);
+    say("Bin connected.");
+  } catch (e) { say("Could not connect: " + e.message); }
+};
+
+async function detect() {
+  const scores = await model.predict($("cam"));
+  const best = scores.reduce((a, b) => a.probability > b.probability ? a : b);
+  const name = best.className.trim().toLowerCase();
+  const sure = best.probability > 0.8;
+
+  count = sure && name === last ? count + 1 : 0;
+  last = name;
+
+  if (count >= 8) {
+    if (name === "empty") {
+      ready = true;
+      show("", "Empty");
+    } else if (ready && (name === "wet" || name === "dry")) {
+      ready = false;
+      show(name, name === "wet" ? "Wet" : "Dry");
+      if (bin) {
+        try {
+          await bin.writeValue(new TextEncoder().encode(name === "wet" ? "W" : "D"));
+        } catch (e) { say("Send failed: " + e.message); }
+      }
+    }
+  }
+  setTimeout(detect, 100);
+}
+
+function show(kind, text) {
+  $("result").className = kind;
+  $("result").textContent = text;
+}
+</script>
+</body>
+</html>
