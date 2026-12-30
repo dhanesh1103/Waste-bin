@@ -15,12 +15,14 @@ video{width:100%;aspect-ratio:1;object-fit:cover;background:#000;border-radius:1
 input,button{width:100%;box-sizing:border-box;font:inherit;padding:12px;margin-top:8px;border-radius:8px;border:1px solid var(--line)}
 button{background:var(--ink);color:#fff}
 #status{min-height:1.5em}
+#counts{font-size:1.3rem;font-weight:700;text-align:center}
 </style>
 </head>
 <body>
 <h1>Smart waste bin</h1>
 <video id="cam" autoplay playsinline muted></video>
 <div id="result">Waiting</div>
+<p id="counts">Wet: 0 &nbsp; Dry: 0</p>
 <input id="url" placeholder="Paste your Teachable Machine link">
 <button id="start">Start camera</button>
 <button id="connect">Connect to bin</button>
@@ -34,10 +36,13 @@ const COMMAND = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 const $ = id => document.getElementById(id);
 const say = text => $("status").textContent = text;
 let model, bin, last = "", count = 0, ready = true;
+const total = { wet: 0, dry: 0 };
+const speak = text => speechSynthesis.speak(new SpeechSynthesisUtterance(text));
 
 try { $("url").value = localStorage.getItem("model") || ""; } catch (e) {}
 
 $("start").onclick = async () => {
+  speak("Starting");  // a tap is needed to enable voice
   try {
     let url = $("url").value.trim();
     if (!url) return say("Paste your model link first.");
@@ -87,6 +92,9 @@ async function detect() {
     } else if (ready && (name === "wet" || name === "dry")) {
       ready = false;
       show(name, name === "wet" ? "Wet" : "Dry");
+      total[name]++;
+      $("counts").textContent = `Wet: ${total.wet}   Dry: ${total.dry}`;
+      speak(name + " waste");
       if (bin) {
         try {
           await bin.writeValue(new TextEncoder().encode(name === "wet" ? "W" : "D"));
