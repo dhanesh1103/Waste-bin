@@ -5,24 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Smart waste bin</title>
 <style>
-:root{--bg:#eef3ef;--ink:#14261d;--wet:#157347;--dry:#1b5fb4;--line:#b9c8be}
-body{margin:0 auto;max-width:420px;padding:16px;background:var(--bg);color:var(--ink);font-family:system-ui,sans-serif}
-h1{font-size:1.4rem;margin:0 0 12px}
-video{width:100%;aspect-ratio:1;object-fit:cover;background:#000;border-radius:12px}
-#result{font-size:3rem;font-weight:800;text-align:center;padding:12px;border-radius:12px;margin:12px 0;border:2px solid var(--line)}
-#result.wet{background:var(--wet);color:#fff}
-#result.dry{background:var(--dry);color:#fff}
-input,button{width:100%;box-sizing:border-box;font:inherit;padding:12px;margin-top:8px;border-radius:8px;border:1px solid var(--line)}
-button{background:var(--ink);color:#fff}
-#status{min-height:1.5em}
-#counts{font-size:1.3rem;font-weight:700;text-align:center}
+body{margin:0 auto;max-width:420px;padding:18px;background:#0b2a22;color:#fff;font-family:system-ui,sans-serif;text-align:center}
+h1{font-size:2rem;font-weight:900;margin:4px 0 16px;color:#ffd23f;letter-spacing:1px}
+video{width:100%;aspect-ratio:1;object-fit:cover;background:#000;border-radius:24px;border:4px solid #ffd23f;box-sizing:border-box}
+#result{font-size:3rem;font-weight:900;padding:14px;border-radius:20px;margin:14px 0;background:#17463a;transition:background .3s}
+#result.wet{background:#137a48}
+#result.dry{background:#1b62bd}
+#counts{font-size:1.3rem;font-weight:700;background:#fff;color:#0b2a22;border-radius:16px;padding:12px;white-space:pre-wrap}
+#full{color:#ff9a8f;font-size:1.3rem;font-weight:800;min-height:1.5em}
+input,button{width:100%;box-sizing:border-box;font:inherit;padding:15px;margin-top:10px;border-radius:30px;border:0}
+input{background:#fff;color:#0b2a22;text-align:center}
+button{background:#ffd23f;color:#0b2a22;font-weight:800}
+button:disabled{opacity:.5}
+#status{min-height:1.5em;color:#cfe8dc}
 </style>
 </head>
 <body>
-<h1>Smart waste bin</h1>
+<h1>♻ Smart Waste Bin</h1>
 <video id="cam" autoplay playsinline muted></video>
 <div id="result">Waiting</div>
 <p id="counts">Wet: 0 &nbsp; Dry: 0</p>
+<p id="full" role="alert"></p>
 <input id="url" placeholder="Paste your Teachable Machine link">
 <button id="start">Start camera</button>
 <button id="connect">Connect to bin</button>
@@ -33,6 +36,20 @@ button{background:var(--ink);color:#fff}
 <script>
 const SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const COMMAND = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const STATUS = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const FULL = { W: "Wet bin is full", D: "Dry bin is full", B: "Both bins are full" };
+let statusChar, lastFull = "0", lastRead = 0;
+let audio;
+function beep() {  // three short beeps
+  if (!audio) return;
+  for (let i = 0; i < 3; i++) {
+    const tone = audio.createOscillator();
+    tone.frequency.value = 1000;
+    tone.connect(audio.destination);
+    tone.start(audio.currentTime + i * 0.35);
+    tone.stop(audio.currentTime + i * 0.35 + 0.2);
+  }
+}
 const $ = id => document.getElementById(id);
 const say = text => $("status").textContent = text;
 let model, bin, last = "", count = 0, ready = true;
@@ -42,6 +59,7 @@ const speak = text => speechSynthesis.speak(new SpeechSynthesisUtterance(text));
 try { $("url").value = localStorage.getItem("model") || ""; } catch (e) {}
 
 $("start").onclick = async () => {
+  audio = audio || new AudioContext();
   speak("Starting");  // a tap is needed to enable voice
   try {
     let url = $("url").value.trim();
@@ -72,6 +90,7 @@ $("connect").onclick = async () => {
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(SERVICE);
     bin = await service.getCharacteristic(COMMAND);
+    statusChar = await service.getCharacteristic(STATUS);
     say("Bin connected.");
   } catch (e) { say("Could not connect: " + e.message); }
 };
@@ -101,6 +120,16 @@ async function detect() {
         } catch (e) { say("Send failed: " + e.message); }
       }
     }
+  }
+  if (bin && statusChar && Date.now() - lastRead > 3000) {
+    lastRead = Date.now();
+    try {
+      const code = new TextDecoder().decode(await statusChar.readValue());
+      $("full").textContent = FULL[code] || "";
+      if (FULL[code]) beep();  // repeats while full
+      if (code !== lastFull && FULL[code]) speak(FULL[code]);
+      lastFull = code;
+    } catch (e) { say("Status read failed: " + e.message); }
   }
   setTimeout(detect, 100);
 }
